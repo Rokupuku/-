@@ -1,14 +1,37 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { usePersistentState } from '../hooks/usePersistentState.js'
 import { fileToDataUrl } from '../lib/store.js'
-import { IconCaption, IconCheck, IconClose, IconPlus, IconReplace, IconTrash } from './Icons.jsx'
+import {
+  IconCaption,
+  IconCheck,
+  IconClose,
+  IconMinus,
+  IconPlus,
+  IconReplace,
+  IconTrash,
+} from './Icons.jsx'
 
-const EMPTY_SLOTS = 5
-const CARD_GAP = 196
+const CARD_GAP = 230
 const CAPTION_MAX = 40
+const SWIPE_THRESHOLD = 48
+const MIN_CARDS = 1
+const MAX_CARDS = 30
+
+function createEmptyCard() {
+  return {
+    id: crypto.randomUUID(),
+    src: '',
+    caption: '',
+    createdAt: new Date().toISOString(),
+  }
+}
+
+function isFilled(card) {
+  return Boolean(card?.src)
+}
 
 export default function Gallery() {
-  const [photos, setPhotos] = usePersistentState('gallery-photos', [])
+  const [cards, setCards] = usePersistentState('gallery-photos', [createEmptyCard()])
   const [centerIndex, setCenterIndex] = useState(0)
   const [activeIndex, setActiveIndex] = useState(null)
   const [editingId, setEditingId] = useState(null)
@@ -20,19 +43,17 @@ export default function Gallery() {
   const stageRef = useRef(null)
   const captionInputRef = useRef(null)
 
-  const slots = useMemo(() => {
-    const filled = photos.slice()
-    const empties = Math.max(EMPTY_SLOTS - filled.length, 1)
-    return [...filled, ...Array.from({ length: empties }, () => null)]
-  }, [photos])
-
-  const filledPhotos = photos
+  const filledPhotos = cards.filter(isFilled)
   const lightboxPhoto = activeIndex != null ? filledPhotos[activeIndex] : null
-  const centered = slots[centerIndex]
+  const centered = cards[centerIndex]
 
   useEffect(() => {
-    setCenterIndex((index) => Math.min(index, Math.max(0, slots.length - 1)))
-  }, [slots.length])
+    if (cards.length === 0) setCards([createEmptyCard()])
+  }, [cards.length])
+
+  useEffect(() => {
+    setCenterIndex((index) => Math.min(index, Math.max(0, cards.length - 1)))
+  }, [cards.length])
 
   useEffect(() => {
     const stage = stageRef.current
@@ -52,20 +73,46 @@ export default function Gallery() {
 
     stage.addEventListener('wheel', onWheel, { passive: false })
     return () => stage.removeEventListener('wheel', onWheel)
-  }, [slots.length])
+  }, [cards.length])
 
   useEffect(() => {
     if (editingId) captionInputRef.current?.focus()
   }, [editingId])
 
   function go(step) {
-    setCenterIndex((index) => Math.min(slots.length - 1, Math.max(0, index + step)))
+    setCenterIndex((index) => Math.min(cards.length - 1, Math.max(0, index + step)))
     setEditingId(null)
   }
 
   function openPicker(action) {
     pendingAction.current = action
     slotInputRef.current?.click()
+  }
+
+  function addCard() {
+    if (cards.length >= MAX_CARDS) return
+    const next = createEmptyCard()
+    setCards((current) => [...current, next])
+    setCenterIndex(cards.length)
+    setEditingId(null)
+  }
+
+  function removeCard(id) {
+    setCards((current) => {
+      if (current.length <= MIN_CARDS) {
+        return current.map((card) => (card.id === id ? createEmptyCard() : card))
+      }
+      return current.filter((card) => card.id !== id)
+    })
+    setActiveIndex(null)
+    setEditingId(null)
+  }
+
+  function shrinkCards() {
+    if (cards.length <= MIN_CARDS) return
+    setCards((current) => current.slice(0, -1))
+    setActiveIndex(null)
+    setEditingId(null)
   }
 
   async function handleFile(event) {
@@ -75,48 +122,40 @@ export default function Gallery() {
     const action = pendingAction.current
 
     if (action?.type === 'replace' && action.id) {
-      setPhotos((current) =>
-        current.map((photo) => (photo.id === action.id ? { ...photo, src } : photo)),
+      setCards((current) =>
+        current.map((card) => (card.id === action.id ? { ...card, src } : card)),
+      )
+    } else if (action?.id) {
+      setCards((current) =>
+        current.map((card) =>
+          card.id === action.id
+            ? { ...card, src, caption: card.caption || '', createdAt: new Date().toISOString() }
+            : card,
+        ),
       )
     } else {
       const next = {
-        id: crypto.randomUUID(),
+        ...createEmptyCard(),
         src,
-        caption: '',
-        createdAt: new Date().toISOString(),
       }
-      const targetSlot = action?.slotIndex
-      setPhotos((current) => {
-        if (targetSlot != null && targetSlot < current.length) {
-          const copy = current.slice()
-          copy[targetSlot] = next
-          return copy
-        }
-        return [...current, next]
-      })
-      setCenterIndex(targetSlot ?? photos.length)
+      setCards((current) => [...current, next])
+      setCenterIndex(cards.length)
     }
 
     pendingAction.current = null
     event.target.value = ''
   }
 
-  function removePhoto(id) {
-    setPhotos((current) => current.filter((photo) => photo.id !== id))
-    setActiveIndex(null)
-    setEditingId(null)
-  }
-
-  function startEditCaption(photo) {
-    setEditingId(photo.id)
-    setCaptionDraft(photo.caption ?? '')
+  function startEditCaption(card) {
+    setEditingId(card.id)
+    setCaptionDraft(card.caption ?? '')
   }
 
   function saveCaption(id = editingId) {
     if (!id) return
     const nextCaption = captionDraft.trim()
-    setPhotos((current) =>
-      current.map((photo) => (photo.id === id ? { ...photo, caption: nextCaption } : photo)),
+    setCards((current) =>
+      current.map((card) => (card.id === id ? { ...card, caption: nextCaption } : card)),
     )
     setEditingId(null)
   }
@@ -135,49 +174,71 @@ export default function Gallery() {
     setEditingId(filledPhotos[next]?.id ?? null)
   }
 
-  function handleCardClick(index, photo) {
+  function handleCardClick(index, card) {
     if (index !== centerIndex) {
       setCenterIndex(index)
       setEditingId(null)
       return
     }
-    if (photo) {
-      openLightbox(photos.findIndex((item) => item.id === photo.id))
+    if (isFilled(card)) {
+      openLightbox(filledPhotos.findIndex((item) => item.id === card.id))
       return
     }
-    openPicker({ type: 'add', slotIndex: index })
+    openPicker({ type: 'fill', id: card.id })
+  }
+
+  function isInteractiveTarget(target) {
+    const el = target instanceof Element ? target : target?.parentElement
+    return Boolean(
+      el?.closest('button, input, a, label, textarea, .card-actions, .caption-edit, .photo-meta, .gallery-count'),
+    )
   }
 
   function onPointerDown(event) {
-    dragStart.current = event.clientX
-    event.currentTarget.setPointerCapture?.(event.pointerId)
+    if (event.button != null && event.button !== 0) return
+    if (isInteractiveTarget(event.target)) return
+    dragStart.current = { x: event.clientX }
   }
 
   function onPointerUp(event) {
     if (dragStart.current == null) return
-    const delta = event.clientX - dragStart.current
-    if (delta > 48) go(-1)
-    if (delta < -48) go(1)
+    const delta = event.clientX - dragStart.current.x
     dragStart.current = null
+    if (isInteractiveTarget(event.target)) return
+    if (delta > SWIPE_THRESHOLD) go(-1)
+    if (delta < -SWIPE_THRESHOLD) go(1)
   }
 
   return (
     <section className="section gallery-section" id="gallery">
-      <div className="section-inner gallery-inner">
+      <div className="section-inner">
         <div className="section-head split">
           <div>
             <p className="eyebrow">Photos</p>
             <h2 className="display-lg">갤러리</h2>
             <p>추억을 남기고, 공유해보세요.</p>
           </div>
-          <button
-            type="button"
-            className="btn-icon"
-            onClick={() => openPicker({ type: 'add', slotIndex: slots.length - 1 })}
-            aria-label="사진 올리기"
-          >
-            <IconPlus />
-          </button>
+          <div className="gallery-count">
+            <button
+              type="button"
+              className="btn-icon sm"
+              onClick={shrinkCards}
+              aria-label="카드 줄이기"
+              disabled={cards.length <= MIN_CARDS}
+            >
+              <IconMinus />
+            </button>
+            <span className="gallery-count-num">{cards.length}칸</span>
+            <button
+              type="button"
+              className="btn-icon sm"
+              onClick={addCard}
+              aria-label="카드 추가"
+              disabled={cards.length >= MAX_CARDS}
+            >
+              <IconPlus />
+            </button>
+          </div>
         </div>
 
         <input
@@ -197,38 +258,47 @@ export default function Gallery() {
             dragStart.current = null
           }}
         >
-          <button type="button" className="btn-icon gallery-arrow prev" onClick={() => go(-1)} aria-label="이전 사진" disabled={centerIndex === 0}>
+          <button
+            type="button"
+            className="btn-icon gallery-arrow prev"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={() => go(-1)}
+            aria-label="이전 사진"
+            disabled={centerIndex === 0}
+          >
             ‹
           </button>
 
           <div className="gallery-track">
-            {slots.map((photo, index) => {
+            {cards.map((card, index) => {
               const offset = index - centerIndex
               const distance = Math.abs(offset)
-              const blur = Math.min(distance * 4.2, 14)
-              const scale = Math.max(0.78, 1 - distance * 0.09)
-              const opacity = Math.max(0.32, 1 - distance * 0.22)
-              const isEditing = photo && editingId === photo.id && activeIndex == null
+              const blur = distance === 0 ? 0 : Math.min(2.4 + distance * 5.5, 18)
+              const scale = Math.max(0.72, 1 - distance * 0.1)
+              const opacity = Math.max(0.28, 1 - distance * 0.24)
+              const filled = isFilled(card)
+              const isEditing = filled && editingId === card.id && activeIndex == null
               return (
                 <article
-                  className={`photo-card ${distance === 0 ? 'is-center' : ''}`}
-                  key={photo?.id ?? `empty-${index}`}
+                  className={`photo-card ${distance === 0 ? 'is-center' : 'is-side'}`}
+                  key={card.id}
                   style={{
                     '--x': `${offset * CARD_GAP}px`,
                     '--scale': scale,
-                    '--blur': `${blur}px`,
                     '--opacity': opacity,
-                    '--z': 20 - distance,
+                    '--blur': `${blur}px`,
+                    '--z': 10 - distance,
                   }}
                 >
                   <button
                     type="button"
                     className="photo-hit"
-                    onClick={() => handleCardClick(index, photo)}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={() => handleCardClick(index, card)}
                   >
                     <div className="photo-frame">
-                      {photo ? (
-                        <img src={photo.src} alt={photo.caption || '업로드한 사진'} />
+                      {filled ? (
+                        <img src={card.src} alt={card.caption || '업로드한 사진'} />
                       ) : (
                         <span className="empty-slot compact">
                           <IconPlus size={22} />
@@ -237,37 +307,45 @@ export default function Gallery() {
                     </div>
                   </button>
 
-                  {photo && distance === 0 && (
-                    <div className="card-actions" onPointerDown={(event) => event.stopPropagation()}>
+                  {distance === 0 && (
+                    <div
+                      className="card-actions"
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      {filled && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn-icon sm"
+                            aria-label="사진 바꾸기"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              openPicker({ type: 'replace', id: card.id })
+                            }}
+                          >
+                            <IconReplace />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-icon sm"
+                            aria-label="한 줄 남기기"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              startEditCaption(card)
+                            }}
+                          >
+                            <IconCaption />
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         className="btn-icon sm"
-                        aria-label="사진 바꾸기"
+                        aria-label="카드 삭제"
                         onClick={(event) => {
                           event.stopPropagation()
-                          openPicker({ type: 'replace', id: photo.id })
-                        }}
-                      >
-                        <IconReplace />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-icon sm"
-                        aria-label="한 줄 남기기"
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          startEditCaption(photo)
-                        }}
-                      >
-                        <IconCaption />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-icon sm"
-                        aria-label="사진 삭제"
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          removePhoto(photo.id)
+                          removeCard(card.id)
                         }}
                       >
                         <IconTrash />
@@ -281,7 +359,7 @@ export default function Gallery() {
                         className="caption-edit"
                         onSubmit={(event) => {
                           event.preventDefault()
-                          saveCaption(photo.id)
+                          saveCaption(card.id)
                         }}
                         onPointerDown={(event) => event.stopPropagation()}
                       >
@@ -309,14 +387,14 @@ export default function Gallery() {
                     ) : (
                       <button
                         type="button"
-                        className={`caption-line ${photo?.caption ? '' : 'muted'}`}
+                        className={`caption-line ${card.caption ? '' : 'muted'}`}
                         onClick={(event) => {
                           event.stopPropagation()
-                          if (photo && distance === 0) startEditCaption(photo)
-                          else handleCardClick(index, photo)
+                          if (filled && distance === 0) startEditCaption(card)
+                          else handleCardClick(index, card)
                         }}
                       >
-                        {photo?.caption || (photo ? '한 줄을 남겨 보세요' : '빈 칸')}
+                        {card.caption || (filled ? '한 줄을 남겨 보세요' : '빈 칸')}
                       </button>
                     )}
                   </div>
@@ -328,19 +406,20 @@ export default function Gallery() {
           <button
             type="button"
             className="btn-icon gallery-arrow next"
+            onPointerDown={(event) => event.stopPropagation()}
             onClick={() => go(1)}
             aria-label="다음 사진"
-            disabled={centerIndex === slots.length - 1}
+            disabled={centerIndex === cards.length - 1}
           >
             ›
           </button>
         </div>
 
         <div className="gallery-dots" role="tablist" aria-label="사진 위치">
-          {slots.map((photo, index) => (
+          {cards.map((card, index) => (
             <button
               type="button"
-              key={photo?.id ?? `dot-${index}`}
+              key={card.id}
               className={`gallery-dot ${index === centerIndex ? 'active' : ''}`}
               onClick={() => setCenterIndex(index)}
               aria-label={`${index + 1}번째 칸`}
@@ -349,9 +428,9 @@ export default function Gallery() {
         </div>
 
         <p className="gallery-hint caption">
-          {centered
+          {isFilled(centered)
             ? centered.caption || '아이콘으로 사진을 바꾸고, 한 줄을 남길 수 있습니다.'
-            : '빈 칸을 가운데로 두고 사진을 올려 주세요.'}
+            : ''}
         </p>
       </div>
 
@@ -401,7 +480,7 @@ export default function Gallery() {
                 type="button"
                 className="btn-icon sm on-dark"
                 aria-label="사진 삭제"
-                onClick={() => removePhoto(lightboxPhoto.id)}
+                onClick={() => removeCard(lightboxPhoto.id)}
               >
                 <IconTrash />
               </button>

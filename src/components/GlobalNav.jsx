@@ -10,9 +10,6 @@ export default function GlobalNav() {
           <a href="#gallery">갤러리</a>
           <a href="#calendar">일정</a>
         </nav>
-        <a className="btn-primary nav-cta" href="#gallery">
-          사진 올리기
-        </a>
       </div>
     </header>
   )

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { usePersistentState } from '../hooks/usePersistentState.js'
+import { isRestDay } from '../lib/holidays.js'
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
 const STATUSES = ['제안', '조정중', '확정']
@@ -45,6 +46,7 @@ export default function Calendar() {
   const [draft, setDraft] = useState(null)
 
   const cells = useMemo(() => buildCells(cursor), [cursor])
+  const todayKey = toDateKey(new Date())
   const selectedEvents = events
     .filter((event) => event.date === selected)
     .sort((a, b) => a.startTime.localeCompare(b.startTime))
@@ -105,8 +107,8 @@ export default function Calendar() {
             </div>
 
             <div className="cal-weekdays">
-              {WEEKDAYS.map((day) => (
-                <span className="caption-strong" key={day}>
+              {WEEKDAYS.map((day, index) => (
+                <span className={`caption-strong ${index === 0 || index === 6 ? 'rest' : ''}`} key={day}>
                   {day}
                 </span>
               ))}
@@ -116,15 +118,17 @@ export default function Calendar() {
               {cells.map((date) => {
                 const key = toDateKey(date)
                 const inMonth = date.getMonth() === cursor.getMonth()
+                const rest = isRestDay(date)
                 const dayEvents = events.filter((item) => item.date === key).slice(0, 2)
                 return (
                   <button
                     type="button"
-                    key={key + date.getMonth()}
+                    key={key}
                     className={[
                       'cal-day',
                       inMonth ? '' : 'muted',
-                      key === toDateKey(new Date()) ? 'today' : '',
+                      rest ? 'rest' : '',
+                      key === todayKey ? 'today' : '',
                       key === selected ? 'selected' : '',
                     ].join(' ')}
                     onClick={() => setSelected(key)}
@@ -157,7 +161,7 @@ export default function Calendar() {
 
             <div className="agenda-list">
               {selectedEvents.length === 0 && (
-                <p className="caption">이 날에는 아직 일정이 없습니다. 더블클릭으로도 추가할 수 있습니다.</p>
+                <p className="caption">이 날에는 아직 일정이 없습니다.</p>
               )}
               {selectedEvents.map((item) => (
                 <button type="button" className="agenda-item" key={item.id} onClick={() => setDraft(item)}>
